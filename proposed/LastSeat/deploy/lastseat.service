@@ -1,0 +1,14 @@
+[Unit]
+Description=LastSeat private staging service
+After=network.target
+
+[Service]
+WorkingDirectory=%h/apps/lastseat/current/backend
+ExecStart=%h/apps/lastseat/current/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8121
+Restart=on-failure
+RestartSec=4
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
