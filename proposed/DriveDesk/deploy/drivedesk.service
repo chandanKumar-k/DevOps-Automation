@@ -1,0 +1,14 @@
+[Unit]
+Description=DriveDesk private staging service
+After=network.target
+
+[Service]
+WorkingDirectory=%h/apps/drivedesk/current/backend
+ExecStart=%h/apps/drivedesk/current/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8122
+Restart=on-failure
+RestartSec=4
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
