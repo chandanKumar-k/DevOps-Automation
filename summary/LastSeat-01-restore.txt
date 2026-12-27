@@ -1,0 +1,44 @@
+ .gitignore                                                    |   6 +
+ .env.example => backend/.env.example                          |   0
+ alembic.ini => backend/alembic.ini                            |  71 +++++-----
+ backend/alembic/env.py                                        |  43 ++++++
+ backend/alembic/script.py.mako                                |  20 +++
+ backend/alembic/versions/20261224_001_initial_schema.py       |  77 +++++++++++
+ backend/alembic/versions/20261225_002_seat_number.py          |  31 +++++
+ backend/alembic/versions/20261225_003_allow_multiple_seats.py |  25 ++++
+ backend/alembic/versions/20261227_004_align_nullability.py    |  26 ++++
+ backend/app/__init__.py                                       |   0
+ backend/app/auth.py                                           |  77 +++++++++++
+ backend/app/booking.py                                        | 177 ++++++++++++++++++++++++
+ backend/app/config.py                                         |  29 ++++
+ backend/app/db.py                                             |  25 ++++
+ backend/app/events.py                                         |  52 +++++++
+ backend/app/main.py                                           |  86 ++++++++++++
+ backend/app/models.py                                         |  86 ++++++++++++
+ backend/app/routes/__init__.py                                |   1 +
+ backend/app/routes/agent.py                                   | 254 +++++++++++++++++++++++++++++++++++
+ backend/app/routes/auth.py                                    |  29 ++++
+ backend/app/routes/bookings.py                                |  86 ++++++++++++
+ backend/app/routes/events.py                                  |  69 ++++++++++
+ backend/app/routes/ml.py                                      |  63 +++++++++
+ backend/app/routes/simulator.py                               |  88 ++++++++++++
+ backend/app/routes/ws.py                                      |  31 +++++
+ backend/app/schemas.py                                        |  85 ++++++++++++
+ pytest.ini => backend/pytest.ini                              |  12 +-
+ requirements.txt => backend/requirements.txt                  |   0
+ backend/scripts/seed_admin.py                                 |  34 +++++
+ backend/tests/conftest.py                                     |  38 ++++++
+ backend/tests/test_agent.py                                   |  64 +++++++++
+ backend/tests/test_concurrency.py                             | 175 ++++++++++++++++++++++++
+ backend/tests/test_ml.py                                      |  15 +++
+ index.html => frontend/index.html                             |   0
+ package-lock.json => frontend/package-lock.json               |   0
+ package.json => frontend/package.json                         |   0
+ App.tsx => frontend/src/App.tsx                               |   5 +-
+ api.ts => frontend/src/api.ts                                 |   4 +-
+ main.tsx => frontend/src/main.tsx                             |   0
+ styles.css => frontend/src/styles.css                         |   0
+ tsconfig.json => frontend/tsconfig.json                       |   0
+ frontend/vite.config.ts                                       |  13 ++
+ vite.config.ts                                                |   8 --
+ 43 files changed, 1851 insertions(+), 54 deletions(-)

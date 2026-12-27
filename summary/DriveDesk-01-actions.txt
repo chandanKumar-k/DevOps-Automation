@@ -1,0 +1,8 @@
+ .github/workflows/ci.yml | 160 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ README.md                |   4 +-
+ ci/health.py             |  32 +++++++++++++++
+ ci/package.sh            |  29 +++++++++++++
+ deploy/activate.sh       |  47 +++++++++++++++++++++
+ deploy/drivedesk.service |  14 +++++++
+ docs/CI-CD.md            |  52 ++++++++++++++++++++++++
+ 7 files changed, 337 insertions(+), 1 deletion(-)

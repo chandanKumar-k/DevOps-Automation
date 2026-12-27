@@ -1,0 +1,8 @@
+ .github/workflows/ci.yml | 150 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ README.md                |  14 ++++---
+ ci/health.py             |  32 ++++++++++++++++
+ ci/package.sh            |  29 ++++++++++++++
+ deploy/activate.sh       |  47 +++++++++++++++++++++++
+ deploy/lastseat.service  |  14 +++++++
+ docs/CI-CD.md            |  54 ++++++++++++++++++++++++++
+ 7 files changed, 335 insertions(+), 5 deletions(-)
