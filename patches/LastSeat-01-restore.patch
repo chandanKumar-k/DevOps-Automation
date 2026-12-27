@@ -1,0 +1,2177 @@
+diff --git a/.gitignore b/.gitignore
+index 1cad5b1e7c9c6910fd7aabbdcf8116eafe7a8ced..6c350ee98d22a353f8294f6ca55a680c1df969aa 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -5,3 +5,9 @@ backend/.env
+ frontend/node_modules/
+ frontend/dist/
+ .pytest_cache/
++.env
++*.db
++*.db-*
++*.sqlite*
++*.tsbuildinfo
++release.tar.gz
+diff --git a/.env.example b/backend/.env.example
+similarity index 100%
+rename from .env.example
+rename to backend/.env.example
+diff --git a/alembic.ini b/backend/alembic.ini
+similarity index 92%
+rename from alembic.ini
+rename to backend/alembic.ini
+index 15ce05e5033a25c358c124a03bdfe079a8d5f92e..efcbc7774ecced3f2b2ccce82dfb6a4e9e929fa5 100644
+--- a/alembic.ini
++++ b/backend/alembic.ini
+@@ -1,35 +1,36 @@
+-[alembic]
+-script_location = alembic
+-prepend_sys_path = .
+-sqlalchemy.url = postgresql+asyncpg://postgres:postgres@localhost:5432/lastseat
+-
+-[loggers]
+-keys = root,sqlalchemy,alembic
+-
+-[handlers]
+-keys = console
+-
+-[formatters]
+-keys = generic
+-
+-[logger_root]
+-level = WARN
+-handlers = console
+-
+-[logger_sqlalchemy]
+-level = WARN
+-handlers =
+-
+-[logger_alembic]
+-level = INFO
+-handlers =
+-
+-[handler_console]
+-class = StreamHandler
+-args = (sys.stderr,)
+-level = NOTSET
+-formatter = generic
+-
+-[formatter_generic]
+-format = %(levelname)-5.5s [%(name)s] %(message)s
+-
++[alembic]
++script_location = alembic
++prepend_sys_path = .
++sqlalchemy.url = postgresql+asyncpg://postgres:postgres@localhost:5432/lastseat
++
++[loggers]
++keys = root,sqlalchemy,alembic
++
++[handlers]
++keys = console
++
++[formatters]
++keys = generic
++
++[logger_root]
++level = WARN
++handlers = console
++
++[logger_sqlalchemy]
++qualname = sqlalchemy
++level = WARN
++handlers =
++
++[logger_alembic]
++qualname = alembic
++level = INFO
++handlers =
++
++[handler_console]
++class = StreamHandler
++args = (sys.stderr,)
++level = NOTSET
++formatter = generic
++
++[formatter_generic]
++format = %(levelname)-5.5s [%(name)s] %(message)s
+diff --git a/backend/alembic/env.py b/backend/alembic/env.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..765a28b54a05b361e6f5bdc649f6a117763ba1cf
+--- /dev/null
++++ b/backend/alembic/env.py
+@@ -0,0 +1,43 @@
++import asyncio
++from logging.config import fileConfig
++from alembic import context
++from sqlalchemy import pool
++from sqlalchemy.ext.asyncio import async_engine_from_config
++from app.config import get_settings
++from app.models import Base
++
++
++config = context.config
++if config.config_file_name:
++    fileConfig(config.config_file_name)
++config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
++target_metadata = Base.metadata
++
++
++def run_migrations_offline() -> None:
++    context.configure(url=config.get_main_option("sqlalchemy.url"), target_metadata=target_metadata, literal_binds=True)
++    with context.begin_transaction():
++        context.run_migrations()
++
++
++def do_run_migrations(connection) -> None:
++    context.configure(connection=connection, target_metadata=target_metadata)
++    with context.begin_transaction():
++        context.run_migrations()
++
++
++async def run_migrations_online() -> None:
++    connectable = async_engine_from_config(
++        config.get_section(config.config_ini_section),
++        prefix="sqlalchemy.",
++        poolclass=pool.NullPool,
++    )
++    async with connectable.connect() as connection:
++        await connection.run_sync(do_run_migrations)
++    await connectable.dispose()
++
++
++if context.is_offline_mode():
++    run_migrations_offline()
++else:
++    asyncio.run(run_migrations_online())
+diff --git a/backend/alembic/script.py.mako b/backend/alembic/script.py.mako
+new file mode 100644
+index 0000000000000000000000000000000000000000..4d371ff61d8c239fc0006b8ef6a5b998ebd9fd0d
+--- /dev/null
++++ b/backend/alembic/script.py.mako
+@@ -0,0 +1,20 @@
++"""${message}
++
++Revision ID: ${up_revision}
++Revises: ${down_revision | comma,n}
++"""
++revision = ${repr(up_revision)}
++down_revision = ${repr(down_revision)}
++branch_labels = ${repr(branch_labels)}
++depends_on = ${repr(depends_on)}
++
++from alembic import op
++import sqlalchemy as sa
++
++
++def upgrade() -> None:
++    ${upgrades if upgrades else "pass"}
++
++
++def downgrade() -> None:
++    ${downgrades if downgrades else "pass"}
+diff --git a/backend/alembic/versions/20261224_001_initial_schema.py b/backend/alembic/versions/20261224_001_initial_schema.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7821e4ee9b7b6905a6fbd82cc28b42f97392841c
+--- /dev/null
++++ b/backend/alembic/versions/20261224_001_initial_schema.py
+@@ -0,0 +1,77 @@
++"""initial schema
++
++Revision ID: 20261224_001
++Revises:
++"""
++revision = "20261224_001"
++down_revision = None
++branch_labels = None
++depends_on = None
++
++from alembic import op
++import sqlalchemy as sa
++from sqlalchemy.dialects import postgresql
++
++
++def upgrade() -> None:
++    booking_status = postgresql.ENUM("reserved", "confirmed", "cancelled", "waitlisted", name="booking_status", create_type=False)
++    booking_status.create(op.get_bind())
++    op.create_table(
++        "users",
++        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
++        sa.Column("email", sa.String(255), nullable=False, unique=True),
++        sa.Column("name", sa.String(120), nullable=False),
++        sa.Column("password_hash", sa.String(255), nullable=False),
++        sa.Column("is_admin", sa.Boolean(), server_default=sa.false()),
++        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
++    )
++    op.create_table(
++        "events",
++        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
++        sa.Column("title", sa.String(180), nullable=False),
++        sa.Column("description", sa.Text(), server_default=""),
++        sa.Column("category", sa.String(80), server_default="course"),
++        sa.Column("total_seats", sa.Integer(), nullable=False),
++        sa.Column("available_seats", sa.Integer(), nullable=False),
++        sa.Column("starts_at", sa.DateTime(timezone=True), nullable=True),
++        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
++        sa.CheckConstraint("total_seats >= 0", name="events_total_seats_nonnegative"),
++        sa.CheckConstraint("available_seats >= 0 AND available_seats <= total_seats", name="events_seats_valid"),
++    )
++    op.create_table(
++        "bookings",
++        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
++        sa.Column("event_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("events.id", ondelete="CASCADE"), nullable=False),
++        sa.Column("user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
++        sa.Column("status", booking_status, nullable=False),
++        sa.Column("idempotency_key", sa.String(128), nullable=False),
++        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
++        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
++        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
++        sa.UniqueConstraint("event_id", "user_id", "idempotency_key", name="uq_booking_idempotency"),
++    )
++    op.create_index(
++        "uq_active_booking_event_user",
++        "bookings",
++        ["event_id", "user_id"],
++        unique=True,
++        postgresql_where=sa.text("status IN ('reserved', 'confirmed')"),
++    )
++    op.create_table(
++        "waiting_list",
++        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
++        sa.Column("event_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("events.id", ondelete="CASCADE"), nullable=False),
++        sa.Column("user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
++        sa.Column("position", sa.Integer(), nullable=False),
++        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
++        sa.UniqueConstraint("event_id", "user_id", name="uq_waitlist_event_user"),
++    )
++
++
++def downgrade() -> None:
++    op.drop_table("waiting_list")
++    op.drop_index("uq_active_booking_event_user", table_name="bookings")
++    op.drop_table("bookings")
++    op.drop_table("events")
++    op.drop_table("users")
++    postgresql.ENUM(name="booking_status").drop(op.get_bind())
+diff --git a/backend/alembic/versions/20261225_002_seat_number.py b/backend/alembic/versions/20261225_002_seat_number.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9d02aed997560bc9a2336379bf35b00333de9d0c
+--- /dev/null
++++ b/backend/alembic/versions/20261225_002_seat_number.py
+@@ -0,0 +1,31 @@
++"""add persistent booking seat number
++
++Revision ID: 20261225_002
++Revises: 20261224_001
++"""
++revision = "20261225_002"
++down_revision = "20261224_001"
++branch_labels = None
++depends_on = None
++
++from alembic import op
++import sqlalchemy as sa
++
++
++def upgrade() -> None:
++    op.add_column(
++        "bookings",
++        sa.Column("seat_number", sa.Integer(), nullable=False, server_default="1"),
++    )
++    op.create_index(
++        "uq_active_booking_event_seat",
++        "bookings",
++        ["event_id", "seat_number"],
++        unique=True,
++        postgresql_where=sa.text("status IN ('reserved', 'confirmed')"),
++    )
++
++
++def downgrade() -> None:
++    op.drop_index("uq_active_booking_event_seat", table_name="bookings")
++    op.drop_column("bookings", "seat_number")
+diff --git a/backend/alembic/versions/20261225_003_allow_multiple_seats.py b/backend/alembic/versions/20261225_003_allow_multiple_seats.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a60f336d42f439a633a8a5d8916cad80f59ba6f9
+--- /dev/null
++++ b/backend/alembic/versions/20261225_003_allow_multiple_seats.py
+@@ -0,0 +1,25 @@
++"""allow multiple active seats per user
++
++Revision ID: 20261225_003
++Revises: 20261225_002
++"""
++revision = "20261225_003"
++down_revision = "20261225_002"
++branch_labels = None
++depends_on = None
++
++from alembic import op
++
++
++def upgrade() -> None:
++    op.drop_index("uq_active_booking_event_user", table_name="bookings")
++
++
++def downgrade() -> None:
++    op.create_index(
++        "uq_active_booking_event_user",
++        "bookings",
++        ["event_id", "user_id"],
++        unique=True,
++        postgresql_where="status IN ('reserved', 'confirmed')",
++    )
+diff --git a/backend/alembic/versions/20261227_004_align_nullability.py b/backend/alembic/versions/20261227_004_align_nullability.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..198c65023b962220ee6fd5332b356c380e1091b0
+--- /dev/null
++++ b/backend/alembic/versions/20261227_004_align_nullability.py
+@@ -0,0 +1,26 @@
++"""Match PostgreSQL nullability to the ORM. Never invent values for old rows."""
++from alembic import op
++
++revision = "20261227_004"
++down_revision = "20261225_003"
++branch_labels = None
++depends_on = None
++
++columns = {
++    "bookings": ("created_at", "updated_at"),
++    "events": ("description", "category", "created_at"),
++    "users": ("is_admin", "created_at"),
++    "waiting_list": ("created_at",),
++}
++
++
++def upgrade():
++    for table, names in columns.items():
++        for name in names:
++            op.alter_column(table, name, nullable=False)
++
++
++def downgrade():
++    for table, names in columns.items():
++        for name in names:
++            op.alter_column(table, name, nullable=True)
+diff --git a/backend/app/__init__.py b/backend/app/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/backend/app/auth.py b/backend/app/auth.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..fd2cc13bf1e8b543fece98f161a8eabe656e7375
+--- /dev/null
++++ b/backend/app/auth.py
+@@ -0,0 +1,77 @@
++from datetime import datetime, timedelta, timezone
++from uuid import UUID
++import bcrypt
++import jwt
++from fastapi import Depends, HTTPException, status
++from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
++from sqlalchemy import select
++from sqlalchemy.ext.asyncio import AsyncSession
++from app.config import get_settings
++from app.db import get_session
++from app.models import User
++
++
++bearer = HTTPBearer(auto_error=False)
++
++
++def hash_password(password: str) -> str:
++    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
++
++
++def verify_password(password: str, password_hash: str) -> bool:
++    return bcrypt.checkpw(password.encode(), password_hash.encode())
++
++
++def create_token(user_id: UUID, is_admin: bool) -> str:
++    settings = get_settings()
++    payload = {
++        "sub": str(user_id),
++        "admin": is_admin,
++        "exp": datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_expire_minutes),
++    }
++    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
++
++
++async def current_user(
++    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
++    session: AsyncSession = Depends(get_session),
++) -> User:
++    if credentials is None:
++        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Authentication required")
++    try:
++        payload = jwt.decode(
++            credentials.credentials,
++            get_settings().jwt_secret,
++            algorithms=[get_settings().jwt_algorithm],
++        )
++        user_id = UUID(payload["sub"])
++    except (jwt.InvalidTokenError, KeyError, ValueError, TypeError) as exc:
++        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token") from exc
++    user = await session.scalar(select(User).where(User.id == user_id))
++    if user is None:
++        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User no longer exists")
++    return user
++
++
++async def optional_current_user(
++    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
++    session: AsyncSession = Depends(get_session),
++) -> User | None:
++    if credentials is None:
++        return None
++    try:
++        payload = jwt.decode(
++            credentials.credentials,
++            get_settings().jwt_secret,
++            algorithms=[get_settings().jwt_algorithm],
++        )
++        user_id = UUID(payload["sub"])
++    except (jwt.InvalidTokenError, KeyError, ValueError, TypeError):
++        return None
++    return await session.scalar(select(User).where(User.id == user_id))
++
++
++async def admin_user(user: User = Depends(current_user)) -> User:
++    if not user.is_admin:
++        raise HTTPException(status.HTTP_403_FORBIDDEN, "Admin access required")
++    return user
+diff --git a/backend/app/booking.py b/backend/app/booking.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a7e6ea22d02aed82421d49853b3e98fd4af50fb8
+--- /dev/null
++++ b/backend/app/booking.py
+@@ -0,0 +1,177 @@
++import asyncio
++from uuid import UUID, uuid4
++from sqlalchemy import select
++from sqlalchemy.exc import IntegrityError
++from sqlalchemy.ext.asyncio import AsyncSession
++from app.models import Booking, BookingStatus, Event, WaitingListEntry
++
++
++async def safe_book(
++    session: AsyncSession,
++    event_id: UUID,
++    user_id: UUID,
++    idempotency_key: str,
++    seat_number: int = 1,
++) -> Booking:
++    return (await safe_book_many(session, event_id, user_id, idempotency_key, [seat_number]))[0]
++
++
++async def safe_book_many(
++    session: AsyncSession,
++    event_id: UUID,
++    user_id: UUID,
++    idempotency_key: str,
++    seat_numbers: list[int],
++) -> list[Booking]:
++    if not seat_numbers:
++        raise LookupError("NO_SEATS")
++    if len(set(seat_numbers)) != len(seat_numbers):
++        raise LookupError("DUPLICATE_SEATS")
++
++    # Check retries under the event lock so simultaneous requests see the first booking.
++    event = await session.scalar(select(Event).where(Event.id == event_id).with_for_update())
++    if event is None:
++        raise LookupError("Event not found")
++
++    requested: list[Booking] = []
++    new_seats: list[int] = []
++    for seat_number in seat_numbers:
++        key = f"{idempotency_key[:100]}-{seat_number}"
++        existing = await session.scalar(
++            select(Booking).where(
++                Booking.event_id == event_id,
++                Booking.user_id == user_id,
++                Booking.idempotency_key == key,
++            )
++        )
++        if existing:
++            requested.append(existing)
++        else:
++            new_seats.append(seat_number)
++
++    if not new_seats:
++        return requested
++
++    if event.available_seats < len(new_seats):
++        waitlist = await session.scalar(
++            select(WaitingListEntry).where(
++                WaitingListEntry.event_id == event_id,
++                WaitingListEntry.user_id == user_id,
++            )
++        )
++        if not waitlist:
++            position = await session.scalar(
++                select(WaitingListEntry.position)
++                .where(WaitingListEntry.event_id == event_id)
++                .order_by(WaitingListEntry.position.desc())
++                .limit(1)
++            )
++            session.add(WaitingListEntry(event_id=event_id, user_id=user_id, position=(position or 0) + 1))
++        await session.commit()
++        raise LookupError("WAITLISTED")
++
++    seat_taken = (
++        await session.scalars(
++            select(Booking.seat_number).where(
++                Booking.event_id == event_id,
++                Booking.seat_number.in_(new_seats),
++                Booking.status.in_([BookingStatus.RESERVED, BookingStatus.CONFIRMED]),
++            )
++        )
++    ).all()
++    if seat_taken:
++        raise LookupError("SEAT_TAKEN")
++
++    event.available_seats -= len(new_seats)
++    created: list[Booking] = []
++    for seat_number in new_seats:
++        booking = Booking(
++            event_id=event_id,
++            user_id=user_id,
++            status=BookingStatus.RESERVED,
++            idempotency_key=f"{idempotency_key[:100]}-{seat_number}",
++            seat_number=seat_number,
++            expires_at=None,
++        )
++        session.add(booking)
++        created.append(booking)
++    await session.commit()
++    return requested + created
++
++
++async def unsafe_book(
++    session: AsyncSession,
++    event_id: UUID,
++    user_id: UUID,
++    idempotency_key: str,
++    seat_number: int = 1,
++) -> Booking:
++    event = await session.scalar(select(Event).where(Event.id == event_id))
++    if event is None:
++        raise LookupError("Event not found")
++    await asyncio.sleep(0.025)
++    if event.available_seats <= 0:
++        raise LookupError("SOLD_OUT")
++    event.available_seats -= 1
++    booking = Booking(
++        event_id=event_id,
++        user_id=user_id,
++        status=BookingStatus.RESERVED,
++        idempotency_key=idempotency_key,
++        seat_number=seat_number,
++        expires_at=None,
++    )
++    session.add(booking)
++    try:
++        await session.commit()
++    except IntegrityError as exc:
++        await session.rollback()
++        raise LookupError("CONFLICT") from exc
++    return booking
++
++
++async def cancel_booking(session: AsyncSession, booking_id: UUID, user_id: UUID) -> Booking:
++    booking = await session.scalar(
++        select(Booking).where(Booking.id == booking_id, Booking.user_id == user_id).with_for_update()
++    )
++    if booking is None:
++        raise LookupError("Booking not found")
++    if booking.status == BookingStatus.CANCELLED:
++        await session.delete(booking)
++        await session.commit()
++        return booking
++    booking.status = BookingStatus.CANCELLED
++    event = await session.scalar(select(Event).where(Event.id == booking.event_id).with_for_update())
++    assert event
++    await _promote_or_release(session, event, booking.seat_number)
++    await session.delete(booking)
++    await session.commit()
++    return booking
++
++
++async def _promote_or_release(session: AsyncSession, event: Event, seat_number: int) -> None:
++    waiting = await session.scalar(
++        select(WaitingListEntry)
++        .where(WaitingListEntry.event_id == event.id)
++        .order_by(WaitingListEntry.position)
++        .limit(1)
++        .with_for_update()
++    )
++    if waiting:
++        session.add(
++            Booking(
++                event_id=event.id,
++                user_id=waiting.user_id,
++                seat_number=seat_number,
++                status=BookingStatus.CONFIRMED,
++                idempotency_key=f"promoted-{uuid4()}",
++                expires_at=None,
++            )
++        )
++        await session.delete(waiting)
++    else:
++        event.available_seats += 1
++
++
++async def release_expired(session: AsyncSession) -> int:
++    return 0
+diff --git a/backend/app/config.py b/backend/app/config.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8627705ac4108ca5050ad1fd1733e880de2c6d0f
+--- /dev/null
++++ b/backend/app/config.py
+@@ -0,0 +1,29 @@
++from functools import lru_cache
++from pathlib import Path
++from pydantic_settings import BaseSettings, SettingsConfigDict
++
++
++BACKEND_DIR = Path(__file__).resolve().parents[1]
++DEFAULT_SQLITE_DATABASE = f"sqlite+aiosqlite:///{(BACKEND_DIR / 'lastseat.db').as_posix()}"
++
++
++class Settings(BaseSettings):
++    database_url: str = DEFAULT_SQLITE_DATABASE
++    redis_url: str = "redis://localhost:6379/0"
++    jwt_secret: str = "development-only-change-me"
++    jwt_algorithm: str = "HS256"
++    access_token_expire_minutes: int = 60
++    cors_origins: str = "http://localhost:5173"
++    reservation_ttl_seconds: int = 300
++    app_env: str = "development"
++
++    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
++
++    @property
++    def cors_origin_list(self) -> list[str]:
++        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
++
++
++@lru_cache
++def get_settings() -> Settings:
++    return Settings()
+diff --git a/backend/app/db.py b/backend/app/db.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e901dbd96f2c79971ed9962f663bf1a508ef3488
+--- /dev/null
++++ b/backend/app/db.py
+@@ -0,0 +1,25 @@
++from collections.abc import AsyncIterator
++from sqlalchemy import event as sqlalchemy_event
++from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
++from app.config import get_settings
++
++
++settings = get_settings()
++if settings.database_url.startswith("sqlite"):
++    engine = create_async_engine(settings.database_url, connect_args={"check_same_thread": False})
++else:
++    engine = create_async_engine(settings.database_url, pool_pre_ping=True, pool_size=20, max_overflow=40)
++SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
++
++
++if settings.database_url.startswith("sqlite"):
++    @sqlalchemy_event.listens_for(engine.sync_engine, "connect")
++    def enable_sqlite_foreign_keys(dbapi_connection, _) -> None:
++        cursor = dbapi_connection.cursor()
++        cursor.execute("PRAGMA foreign_keys=ON")
++        cursor.close()
++
++
++async def get_session() -> AsyncIterator[AsyncSession]:
++    async with SessionLocal() as session:
++        yield session
+diff --git a/backend/app/events.py b/backend/app/events.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b78751f8f97f341e55a810009449a1f59d935245
+--- /dev/null
++++ b/backend/app/events.py
+@@ -0,0 +1,52 @@
++import asyncio
++import json
++from collections.abc import Callable
++from redis.asyncio import Redis
++from redis.exceptions import RedisError
++from app.config import get_settings
++
++
++class EventBus:
++    def __init__(self) -> None:
++        self.redis: Redis | None = None
++        self.listeners: list[Callable[[dict], object]] = []
++        self._subscriber_task: asyncio.Task | None = None
++
++    async def start(self) -> None:
++        try:
++            self.redis = Redis.from_url(get_settings().redis_url, decode_responses=True)
++            await self.redis.ping()
++            self._subscriber_task = asyncio.create_task(self._subscribe())
++        except (RedisError, OSError, asyncio.TimeoutError):
++            self.redis = None
++
++    async def stop(self) -> None:
++        if self._subscriber_task:
++            self._subscriber_task.cancel()
++        if self.redis:
++            await self.redis.aclose()
++
++    async def publish(self, channel: str, payload: dict) -> None:
++        encoded = json.dumps(payload, default=str)
++        if self.redis:
++            await self.redis.publish(channel, encoded)
++        else:
++            for listener in self.listeners:
++                result = listener(payload)
++                if asyncio.iscoroutine(result):
++                    await result
++
++    async def _subscribe(self) -> None:
++        assert self.redis
++        pubsub = self.redis.pubsub()
++        await pubsub.subscribe("lastseat.events")
++        async for message in pubsub.listen():
++            if message["type"] == "message":
++                payload = json.loads(message["data"])
++                for listener in self.listeners:
++                    result = listener(payload)
++                    if asyncio.iscoroutine(result):
++                        await result
++
++
++event_bus = EventBus()
+diff --git a/backend/app/main.py b/backend/app/main.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9912241340f04e834bfed3c3e2b4d4a1d5f81077
+--- /dev/null
++++ b/backend/app/main.py
+@@ -0,0 +1,86 @@
++import asyncio
++from pathlib import Path
++from fastapi.staticfiles import StaticFiles
++from sqlalchemy import text
++from contextlib import asynccontextmanager
++from fastapi import FastAPI
++from fastapi.middleware.cors import CORSMiddleware
++from app.booking import release_expired
++from app.config import get_settings
++from app.db import SessionLocal, engine
++from app.events import event_bus
++from app.routes import agent, auth, bookings, events, ml, simulator, ws
++from app.models import Base
++
++
++async def expire_reservations() -> None:
++    while True:
++        await asyncio.sleep(60)
++        async with SessionLocal() as session:
++            await release_expired(session)
++
++
++async def ensure_sqlite_schema() -> None:
++    async with engine.begin() as connection:
++        await connection.run_sync(Base.metadata.create_all)
++        columns = (await connection.exec_driver_sql("PRAGMA table_info(bookings)")).fetchall()
++        if "seat_number" not in {column[1] for column in columns}:
++            await connection.exec_driver_sql(
++                "ALTER TABLE bookings ADD COLUMN seat_number INTEGER NOT NULL DEFAULT 1"
++            )
++        await connection.exec_driver_sql(
++            "CREATE UNIQUE INDEX IF NOT EXISTS uq_active_booking_event_seat "
++            "ON bookings(event_id, seat_number) "
++            "WHERE status IN ('RESERVED', 'CONFIRMED')"
++        )
++        await connection.exec_driver_sql(
++            "DROP INDEX IF EXISTS uq_active_booking_event_user"
++        )
++
++
++@asynccontextmanager
++async def lifespan(_: FastAPI):
++    if get_settings().database_url.startswith("sqlite"):
++        await ensure_sqlite_schema()
++    await event_bus.start()
++    task = asyncio.create_task(expire_reservations())
++    yield
++    task.cancel()
++    await event_bus.stop()
++
++
++app = FastAPI(
++    title="LastSeat – Concurrent Booking Engine",
++    description="Real-time concurrent seat booking with PostgreSQL locking and Redis event distribution.",
++    version="1.0.0",
++    lifespan=lifespan,
++)
++settings = get_settings()
++app.add_middleware(
++    CORSMiddleware,
++    allow_origins=settings.cors_origin_list,
++    allow_credentials=True,
++    allow_methods=["*"],
++    allow_headers=["*"],
++)
++app.include_router(auth.router)
++app.include_router(agent.router)
++app.include_router(events.router)
++app.include_router(bookings.router)
++app.include_router(simulator.router)
++app.include_router(ml.router)
++app.include_router(ws.router)
++
++
++@app.get("/api/health")
++async def health():
++    async with engine.connect() as conn:
++        await conn.execute(text("SELECT 1 FROM events LIMIT 1"))
++    database = "sqlite" if get_settings().database_url.startswith("sqlite") else "postgresql"
++    return {"status": "ok", "database": database, "redis": "optional"}
++
++
++# Register the UI last so API routes and the live WebSocket keep precedence.
++dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
++if dist.is_dir():
++    app.mount("/", StaticFiles(directory=dist, html=True), name="web")
+diff --git a/backend/app/models.py b/backend/app/models.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e65609583c9f039dfbf13f1603e45b5344fd6e1
+--- /dev/null
++++ b/backend/app/models.py
+@@ -0,0 +1,86 @@
++import enum
++import uuid
++from datetime import datetime
++from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text
++from sqlalchemy.dialects.postgresql import UUID
++from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
++
++
++class Base(DeclarativeBase):
++    pass
++
++
++class BookingStatus(str, enum.Enum):
++    RESERVED = "reserved"
++    CONFIRMED = "confirmed"
++    CANCELLED = "cancelled"
++    WAITLISTED = "waitlisted"
++
++
++class User(Base):
++    __tablename__ = "users"
++    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
++    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
++    name: Mapped[str] = mapped_column(String(120), nullable=False)
++    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
++    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
++    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
++    bookings: Mapped[list["Booking"]] = relationship(back_populates="user")
++
++
++class Event(Base):
++    __tablename__ = "events"
++    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
++    title: Mapped[str] = mapped_column(String(180), nullable=False)
++    description: Mapped[str] = mapped_column(Text, default="")
++    category: Mapped[str] = mapped_column(String(80), default="course")
++    total_seats: Mapped[int] = mapped_column(Integer, nullable=False)
++    available_seats: Mapped[int] = mapped_column(Integer, nullable=False)
++    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
++    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
++    bookings: Mapped[list["Booking"]] = relationship(back_populates="event", passive_deletes=True)
++    __table_args__ = (
++        CheckConstraint("total_seats >= 0", name="events_total_seats_nonnegative"),
++        CheckConstraint("available_seats >= 0 AND available_seats <= total_seats", name="events_seats_valid"),
++    )
++
++
++class Booking(Base):
++    __tablename__ = "bookings"
++    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
++    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), nullable=False)
++    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
++    # PostgreSQL migrations store enum values. Existing SQLite files use member names.
++    status: Mapped[BookingStatus] = mapped_column(
++        Enum(BookingStatus, name="booking_status", values_callable=lambda kind: [s.value for s in kind])
++        .with_variant(Enum(BookingStatus), "sqlite"),
++        nullable=False,
++    )
++    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
++    seat_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
++    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
++    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
++    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
++    user: Mapped[User] = relationship(back_populates="bookings")
++    event: Mapped[Event] = relationship(back_populates="bookings")
++    __table_args__ = (
++        UniqueConstraint("event_id", "user_id", "idempotency_key", name="uq_booking_idempotency"),
++        Index(
++            "uq_active_booking_event_seat",
++            "event_id",
++            "seat_number",
++            unique=True,
++            postgresql_where=text("status IN ('reserved', 'confirmed')"),
++            sqlite_where=text("status IN ('RESERVED', 'CONFIRMED')"),
++        ),
++    )
++
++
++class WaitingListEntry(Base):
++    __tablename__ = "waiting_list"
++    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
++    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), nullable=False)
++    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
++    position: Mapped[int] = mapped_column(Integer, nullable=False)
++    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
++    __table_args__ = (UniqueConstraint("event_id", "user_id", name="uq_waitlist_event_user"),)
+diff --git a/backend/app/routes/__init__.py b/backend/app/routes/__init__.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e9009c314b53cae0ebfd8f4e5fcaa8e8842d8ab
+--- /dev/null
++++ b/backend/app/routes/__init__.py
+@@ -0,0 +1 @@
++from app.routes import agent, auth, bookings, events, ml, simulator, ws
+diff --git a/backend/app/routes/agent.py b/backend/app/routes/agent.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca91bcfd6fe36f17bcb2279c20ab3e584c9e8edb
+--- /dev/null
++++ b/backend/app/routes/agent.py
+@@ -0,0 +1,254 @@
++import ipaddress
++import re
++import socket
++from html.parser import HTMLParser
++from urllib.parse import urljoin, urlparse
++
++import httpx
++from fastapi import APIRouter, Depends
++from sqlalchemy import select
++from sqlalchemy.ext.asyncio import AsyncSession
++
++from app.auth import optional_current_user
++from app.db import get_session
++from app.models import Booking, Event, User
++from app.schemas import AgentRequest, AgentResponse
++
++
++router = APIRouter(prefix="/api/agent", tags=["local-ai-agent"])
++
++
++class _TextExtractor(HTMLParser):
++    def __init__(self) -> None:
++        super().__init__()
++        self.parts: list[str] = []
++        self._skip = 0
++
++    def handle_starttag(self, tag: str, attrs) -> None:
++        if tag in {"script", "style", "noscript"}:
++            self._skip += 1
++
++    def handle_endtag(self, tag: str) -> None:
++        if tag in {"script", "style", "noscript"} and self._skip:
++            self._skip -= 1
++
++    def handle_data(self, data: str) -> None:
++        if not self._skip:
++            text = " ".join(data.split())
++            if text:
++                self.parts.append(text)
++
++
++def _extract_url(message: str) -> str | None:
++    match = re.search(r"https?://[^\s]+", message, flags=re.IGNORECASE)
++    if not match:
++        return None
++    return match.group(0).rstrip(".,;!?)")
++
++
++def _validate_public_url(url: str) -> str:
++    parsed = urlparse(url)
++    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
++        raise ValueError("Use a complete http:// or https:// URL.")
++    if parsed.username or parsed.password:
++        raise ValueError("URLs containing credentials are not allowed.")
++    port = parsed.port or (443 if parsed.scheme == "https" else 80)
++    try:
++        addresses = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
++    except socket.gaierror as exc:
++        raise ValueError("The URL host could not be resolved.") from exc
++    for address in addresses:
++        ip = ipaddress.ip_address(address[4][0])
++        if (
++            ip.is_private
++            or ip.is_loopback
++            or ip.is_link_local
++            or ip.is_multicast
++            or ip.is_reserved
++            or ip.is_unspecified
++        ):
++            raise ValueError("Private or local network URLs are not allowed.")
++    return url
++
++
++async def _fetch_public_url(url: str) -> str:
++    current = _validate_public_url(url)
++    async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
++        for _ in range(3):
++            current = _validate_public_url(current)
++            response = await client.get(current)
++            if response.is_redirect:
++                location = response.headers.get("location")
++                if not location:
++                    raise ValueError("The server returned a redirect without a destination.")
++                current = urljoin(current, location)
++                continue
++            response.raise_for_status()
++            content_type = response.headers.get("content-type", "")
++            content = response.text[:12000]
++            if "html" in content_type:
++                parser = _TextExtractor()
++                parser.feed(content)
++                text = " ".join(parser.parts)
++            else:
++                text = content
++            text = " ".join(text.split())
++            if not text:
++                return "The page returned no readable text."
++            return text[:1500]
++    raise ValueError("The URL redirected too many times.")
++
++
++@router.post("/chat", response_model=AgentResponse)
++async def chat(
++    payload: AgentRequest,
++    session: AsyncSession = Depends(get_session),
++    user: User | None = Depends(optional_current_user),
++) -> AgentResponse:
++    message = payload.message.strip()
++    normalized = message.lower()
++
++    if re.search(r"\b(hello|hi|hey)\b", normalized):
++        return AgentResponse(
++            reply="Hello! What can I help you with? I can show app data, open pages, or fetch public web information.",
++            source="local-rules",
++        )
++    if "what can you do" in normalized or "help" in normalized:
++        return AgentResponse(
++            reply=(
++                "I can answer greetings, show live events and your bookings, open seat selection/admin/forecast pages, "
++                "and fetch readable text from a public http(s) URL. Try: 'show events', 'open my bookings', "
++                "or 'fetch information from https://example.com'."
++            ),
++            source="local-rules",
++        )
++    if "show events" in normalized or "list events" in normalized or "live events" in normalized:
++        events = (await session.scalars(select(Event).order_by(Event.created_at.desc()))).all()
++        if not events:
++            return AgentResponse(reply="There are currently no events.", source="database")
++        summary = "; ".join(
++            f"{event.title} ({event.available_seats}/{event.total_seats} seats)" for event in events[:8]
++        )
++        return AgentResponse(reply=f"Current events: {summary}", source="database")
++    if (
++        ("multiple" in normalized or "more than one" in normalized or "only one" in normalized)
++        and "seat" in normalized
++    ):
++        return AgentResponse(
++            reply=(
++                "You can now select multiple seats. Click each available seat, then click Reserve "
++                "with the selected count. In your screenshot, seat 6 is disabled because it is already "
++                "occupied. The 'Invalid or expired token' message means your login session expired; "
++                "sign in again before reserving."
++            ),
++            action="navigate",
++            target="seats",
++            source="lastseat-knowledge",
++        )
++    if (
++        "seat" in normalized
++        and (
++            "not selecting" in normalized
++            or "cannot select" in normalized
++            or "can't select" in normalized
++            or "except the first" in normalized
++            or "only first" in normalized
++            or "first one" in normalized
++            or "why" in normalized
++        )
++    ):
++        return AgentResponse(
++            reply=(
++                "This was a seat-map issue: the old UI disabled every seat number above the remaining-seat count, "
++                "which incorrectly assumed seats were always contiguous. The updated seat map uses the database's "
++                "actual occupied seat numbers. You can now select any available seat; occupied seats are disabled. "
++                "If one seat still does not change, refresh with Ctrl+F5 and confirm that the backend is running."
++            ),
++            action="navigate",
++            target="seats",
++            source="lastseat-knowledge",
++        )
++    if "seat" in normalized and ("select" in normalized or "booking" in normalized or "reserve" in normalized):
++        return AgentResponse(
++            reply=(
++                "Choose an event, click the seat number you want, then click Reserve seat. "
++                "A seat is reserved until you cancel it from My bookings. Occupied seats are disabled."
++            ),
++            action="navigate",
++            target="seats",
++            source="lastseat-knowledge",
++        )
++    if "my bookings" in normalized or "show bookings" in normalized:
++        if user is None:
++            return AgentResponse(reply="Please sign in first so I can show your bookings.", source="authentication")
++        bookings = (await session.scalars(
++            select(Booking).where(Booking.user_id == user.id).order_by(Booking.created_at.desc())
++        )).all()
++        if not bookings:
++            return AgentResponse(reply="You do not have any bookings yet.", source="database")
++        return AgentResponse(
++            reply=f"I found {len(bookings)} booking record(s).",
++            action="navigate",
++            target="bookings",
++            source="database",
++        )
++    if "seat selection" in normalized or "open seats" in normalized or "book a seat" in normalized:
++        return AgentResponse(
++            reply="Opening seat selection.",
++            action="navigate",
++            target="seats",
++            source="local-rules",
++        )
++    if "admin" in normalized:
++        return AgentResponse(
++            reply="Opening the admin page.",
++            action="navigate",
++            target="admin",
++            source="local-rules",
++        )
++    if "forecast" in normalized or "demand" in normalized:
++        return AgentResponse(
++            reply="Opening the demand forecast.",
++            action="navigate",
++            target="forecast",
++            source="local-rules",
++        )
++    if "simulator" in normalized or "concurrency" in normalized:
++        return AgentResponse(
++            reply="Opening the concurrency simulator.",
++            action="navigate",
++            target="simulator",
++            source="local-rules",
++        )
++    url = _extract_url(message)
++    if url and ("fetch" in normalized or "information" in normalized or "read" in normalized):
++        try:
++            text = await _fetch_public_url(url)
++            return AgentResponse(
++                reply=f"Fetched public information from {url}: {text}",
++                source="public-web",
++            )
++        except httpx.HTTPStatusError as exc:
++            return AgentResponse(
++                reply=f"The public URL returned HTTP {exc.response.status_code}.",
++                source="public-web",
++            )
++        except (httpx.HTTPError, ValueError) as exc:
++            return AgentResponse(reply=f"Could not fetch that URL: {exc}", source="public-web")
++    if "status" in normalized or "health" in normalized:
++        return AgentResponse(
++            reply="The local assistant and FastAPI are responding. Database and Redis availability are checked separately.",
++            source="local-rules",
++        )
++    if "fetch" in normalized or "information from" in normalized:
++        return AgentResponse(
++            reply="Please include a complete public URL, for example: fetch information from https://example.com.",
++            source="local-rules",
++        )
++    return AgentResponse(
++        reply=(
++            "I’m a local assistant, so I use clear rules rather than a paid AI API. "
++            "Try 'show events', 'open my bookings', 'open seat selection', or 'fetch information from https://example.com'."
++        ),
++        source="local-rules",
++    )
+diff --git a/backend/app/routes/auth.py b/backend/app/routes/auth.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f07a3598bcd5fc72b9ba1b69bb350b05240db884
+--- /dev/null
++++ b/backend/app/routes/auth.py
+@@ -0,0 +1,29 @@
++from fastapi import APIRouter, Depends, HTTPException, status
++from sqlalchemy import select
++from sqlalchemy.ext.asyncio import AsyncSession
++from app.auth import create_token, hash_password, verify_password
++from app.db import get_session
++from app.models import User
++from app.schemas import AuthRequest, RegisterRequest, TokenResponse
++
++
++router = APIRouter(prefix="/api/auth", tags=["authentication"])
++
++
++@router.post("/register", response_model=TokenResponse)
++async def register(payload: RegisterRequest, session: AsyncSession = Depends(get_session)):
++    if await session.scalar(select(User).where(User.email == str(payload.email))):
++        raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
++    user = User(email=str(payload.email), name=payload.name, password_hash=hash_password(payload.password))
++    session.add(user)
++    await session.commit()
++    await session.refresh(user)
++    return TokenResponse(access_token=create_token(user.id, user.is_admin), user_id=user.id, name=user.name, is_admin=user.is_admin)
++
++
++@router.post("/login", response_model=TokenResponse)
++async def login(payload: AuthRequest, session: AsyncSession = Depends(get_session)):
++    user = await session.scalar(select(User).where(User.email == str(payload.email)))
++    if user is None or not verify_password(payload.password, user.password_hash):
++        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
++    return TokenResponse(access_token=create_token(user.id, user.is_admin), user_id=user.id, name=user.name, is_admin=user.is_admin)
+diff --git a/backend/app/routes/bookings.py b/backend/app/routes/bookings.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ee943e97579aa80eaac19ebb4bd88cc21279516
+--- /dev/null
++++ b/backend/app/routes/bookings.py
+@@ -0,0 +1,86 @@
++from uuid import UUID
++
++from fastapi import APIRouter, Depends, HTTPException, status
++from sqlalchemy import select
++from sqlalchemy.ext.asyncio import AsyncSession
++from app.auth import current_user
++from app.booking import cancel_booking, safe_book_many
++from app.db import get_session
++from app.events import event_bus
++from app.models import Booking, BookingStatus, Event, User
++from app.schemas import BookingOut, BookingRequest
++
++
++router = APIRouter(prefix="/api/bookings", tags=["bookings"])
++
++
++@router.post("", response_model=list[BookingOut])
++async def reserve(
++    payload: BookingRequest,
++    session: AsyncSession = Depends(get_session),
++    user: User = Depends(current_user),
++):
++    try:
++        bookings = await safe_book_many(
++            session,
++            payload.event_id,
++            user.id,
++            payload.idempotency_key,
++            payload.seat_numbers,
++        )
++    except LookupError as exc:
++        if str(exc) == "WAITLISTED":
++            raise HTTPException(status.HTTP_409_CONFLICT, "No seats available; added to waiting list")
++        if str(exc) == "SEAT_TAKEN":
++            raise HTTPException(status.HTTP_409_CONFLICT, "This seat is already reserved")
++        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
++    for booking in bookings:
++        await event_bus.publish(
++            "lastseat.events",
++            {"type": "booking", "event_id": str(payload.event_id), "status": booking.status.value},
++        )
++    return bookings
++
++
++@router.get("/history", response_model=list[BookingOut])
++async def history(
++    session: AsyncSession = Depends(get_session),
++    user: User = Depends(current_user),
++):
++    bookings = (await session.scalars(
++        select(Booking)
++        .where(
++            Booking.user_id == user.id,
++            Booking.status != BookingStatus.CANCELLED,
++        )
++        .order_by(Booking.created_at.desc())
++    )).all()
++    result: list[BookingOut] = []
++    for booking in bookings:
++        event = await session.get(Event, booking.event_id)
++        result.append(
++            BookingOut(
++                id=booking.id,
++                event_id=booking.event_id,
++                status=booking.status.value,
++                expires_at=booking.expires_at,
++                created_at=booking.created_at,
++                seat_number=booking.seat_number,
++                event_title=event.title if event else "Deleted event",
++            )
++        )
++    return result
++
++
++@router.post("/{booking_id}/cancel", response_model=BookingOut)
++async def cancel(
++    booking_id: UUID,
++    session: AsyncSession = Depends(get_session),
++    user: User = Depends(current_user),
++):
++    try:
++        booking = await cancel_booking(session, booking_id, user.id)
++    except LookupError as exc:
++        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
++    await event_bus.publish("lastseat.events", {"type": "cancel", "event_id": str(booking.event_id)})
++    return booking
+diff --git a/backend/app/routes/events.py b/backend/app/routes/events.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8e538ec6e5719cd2d2190e5c26289db27ce447cd
+--- /dev/null
++++ b/backend/app/routes/events.py
+@@ -0,0 +1,69 @@
++from uuid import UUID
++
++from fastapi import APIRouter, Depends, HTTPException, status
++from sqlalchemy import select
++from sqlalchemy.ext.asyncio import AsyncSession
++from app.auth import admin_user, verify_password
++from app.db import get_session
++from app.models import Booking, BookingStatus, Event, User
++from app.schemas import AdminPasswordRequest, EventCreate, EventOut
++
++
++router = APIRouter(prefix="/api/events", tags=["events"])
++
++
++@router.get("", response_model=list[EventOut])
++async def list_events(session: AsyncSession = Depends(get_session)):
++    return (await session.scalars(select(Event).order_by(Event.created_at.desc()))).all()
++
++
++@router.post("", response_model=EventOut, status_code=status.HTTP_201_CREATED)
++async def create_event(
++    payload: EventCreate,
++    session: AsyncSession = Depends(get_session),
++    _: User = Depends(admin_user),
++):
++    event = Event(**payload.model_dump(), available_seats=payload.total_seats)
++    session.add(event)
++    await session.commit()
++    await session.refresh(event)
++    return event
++
++
++@router.get("/{event_id}", response_model=EventOut)
++async def event_detail(event_id: UUID, session: AsyncSession = Depends(get_session)):
++    event = await session.get(Event, event_id)
++    if event is None:
++        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
++    return event
++
++
++@router.get("/{event_id}/seats")
++async def occupied_seats(event_id: UUID, session: AsyncSession = Depends(get_session)):
++    event = await session.get(Event, event_id)
++    if event is None:
++        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
++    seats = await session.scalars(
++        select(Booking.seat_number).where(
++            Booking.event_id == event_id,
++            Booking.status.in_([BookingStatus.RESERVED, BookingStatus.CONFIRMED]),
++        )
++    )
++    return {"occupied_seats": sorted(seats.all())}
++
++
++@router.delete("/{event_id}")
++async def delete_event(
++    event_id: UUID,
++    payload: AdminPasswordRequest,
++    session: AsyncSession = Depends(get_session),
++    admin: User = Depends(admin_user),
++):
++    if not verify_password(payload.password, admin.password_hash):
++        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid admin password")
++    event = await session.get(Event, event_id)
++    if event is None:
++        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
++    await session.delete(event)
++    await session.commit()
++    return {"deleted": True, "event_id": str(event_id)}
+diff --git a/backend/app/routes/ml.py b/backend/app/routes/ml.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..823bcea8f732fe31e408d265d941b45ad6cef5b7
+--- /dev/null
++++ b/backend/app/routes/ml.py
+@@ -0,0 +1,63 @@
++from fastapi import APIRouter
++from sklearn.ensemble import RandomForestRegressor
++from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
++from sklearn.model_selection import train_test_split
++import numpy as np
++
++
++router = APIRouter(prefix="/api/ml", tags=["machine-learning"])
++
++
++@router.get("/demand")
++async def demand_forecast():
++    rng = np.random.default_rng(42)
++    n = 600
++    historical_activity = rng.integers(10, 500, n)
++    total_seats = rng.integers(20, 300, n)
++    day_of_week = rng.integers(0, 7, n)
++    category_popularity = rng.uniform(0.4, 1.0, n)
++    days_until_start = rng.integers(1, 90, n)
++    demand = (
++        historical_activity * 0.42
++        + total_seats * 0.18
++        + category_popularity * 80
++        + np.where(day_of_week >= 4, 30, 0)
++        - days_until_start * 0.22
++        + rng.normal(0, 18, n)
++    )
++    features = np.column_stack(
++        [historical_activity, total_seats, day_of_week, category_popularity, days_until_start]
++    )
++    x_train, x_test, y_train, y_test = train_test_split(features, demand, test_size=0.25, random_state=42)
++    model = RandomForestRegressor(n_estimators=80, max_depth=8, random_state=42)
++    model.fit(x_train, y_train)
++    predictions = model.predict(x_test)
++    baseline = np.full_like(y_test, y_train.mean())
++    return {
++        "data_source": "synthetic",
++        "synthetic": True,
++        "training_rows": len(x_train),
++        "test_rows": len(x_test),
++        "model": "RandomForestRegressor",
++        "baseline": "Mean demand",
++        "metrics": {
++            "model_mae": round(float(mean_absolute_error(y_test, predictions)), 2),
++            "model_rmse": round(float(mean_squared_error(y_test, predictions) ** 0.5), 2),
++            "model_r2": round(float(r2_score(y_test, predictions)), 3),
++            "baseline_mae": round(float(mean_absolute_error(y_test, baseline)), 2),
++            "baseline_rmse": round(float(mean_squared_error(y_test, baseline) ** 0.5), 2),
++            "baseline_r2": round(float(r2_score(y_test, baseline)), 3),
++        },
++        "feature_importance": {
++            name: round(float(value), 3)
++            for name, value in zip(
++                ["historical_activity", "total_seats", "day_of_week", "category_popularity", "days_until_start"],
++                model.feature_importances_,
++            )
++        },
++        "limitations": [
++            "Training data is synthetic and not university-specific.",
++            "The model predicts demand from a limited feature set.",
++            "No seasonality, prerequisites, timetable collisions, or student cohorts are modelled.",
++        ],
++    }
+diff --git a/backend/app/routes/simulator.py b/backend/app/routes/simulator.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f44361c28417fd5dbb23ee4565ff5655e0c76a13
+--- /dev/null
++++ b/backend/app/routes/simulator.py
+@@ -0,0 +1,88 @@
++import asyncio
++import time
++from uuid import uuid4
++from fastapi import APIRouter, Depends, HTTPException, status
++from sqlalchemy import select, update
++from sqlalchemy.ext.asyncio import AsyncSession
++from app.booking import safe_book, unsafe_book
++from app.db import SessionLocal, get_session
++from app.models import Event, User
++from app.schemas import SimulatorRequest
++
++
++router = APIRouter(prefix="/api/simulator", tags=["simulator"])
++
++
++async def _run_one(event_id, user_id, key, mode):
++    started = time.perf_counter()
++    async with SessionLocal() as session:
++        try:
++            if mode == "safe":
++                booking = await safe_book(session, event_id, user_id, key)
++            else:
++                booking = await unsafe_book(session, event_id, user_id, key)
++            return {"result": "success", "latency_ms": (time.perf_counter() - started) * 1000, "booking_id": str(booking.id)}
++        except LookupError as exc:
++            reason = str(exc)
++            return {
++                "result": "waitlisted" if reason == "WAITLISTED" else "rejected",
++                "reason": reason,
++                "latency_ms": (time.perf_counter() - started) * 1000,
++            }
++        except Exception as exc:
++            return {
++                "result": "conflict",
++                "reason": type(exc).__name__,
++                "latency_ms": (time.perf_counter() - started) * 1000,
++            }
++
++
++@router.post("/run")
++async def run_simulation(payload: SimulatorRequest, session: AsyncSession = Depends(get_session)):
++    event = await session.get(Event, payload.event_id)
++    if event is None:
++        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
++    event.available_seats = 1
++    users = [
++        User(
++            id=uuid4(),
++            email=f"sim-{uuid4()}@example.test",
++            name=f"Concurrent User {i + 1}",
++            password_hash="not-used-for-simulation",
++        )
++        for i in range(payload.concurrency)
++    ]
++    session.add_all(users)
++    await session.commit()
++    await session.execute(update(Event).where(Event.id == payload.event_id).values(available_seats=1))
++    await session.commit()
++
++    started = time.perf_counter()
++    tasks = [
++        _run_one(payload.event_id, user.id, f"sim-{payload.mode}-{uuid4()}", payload.mode)
++        for user in users
++    ]
++    results = await asyncio.gather(*tasks)
++    elapsed = time.perf_counter() - started
++    latencies = [item["latency_ms"] for item in results]
++    sorted_latencies = sorted(latencies)
++    p95 = sorted_latencies[max(0, int(len(sorted_latencies) * 0.95) - 1)]
++    success = sum(item["result"] == "success" for item in results)
++    rejected = sum(item["result"] in {"rejected", "waitlisted"} for item in results)
++    conflicts = sum(item["result"] == "conflict" for item in results)
++    event = await session.get(Event, payload.event_id)
++    return {
++        "mode": payload.mode,
++        "concurrency": payload.concurrency,
++        "duration_seconds": round(elapsed, 4),
++        "throughput_rps": round(payload.concurrency / elapsed, 2),
++        "average_latency_ms": round(sum(latencies) / len(latencies), 2),
++        "p95_latency_ms": round(p95, 2),
++        "successful": success,
++        "rejected": rejected,
++        "database_conflicts": conflicts,
++        "error_rate": round((rejected + conflicts) / payload.concurrency, 4),
++        "duplicate_bookings": max(0, success - 1),
++        "available_seats": event.available_seats if event else None,
++        "replay": results if payload.replay else [],
++    }
+diff --git a/backend/app/routes/ws.py b/backend/app/routes/ws.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ee4b40172c11b010e0840db27ff2461a0b1ee73
+--- /dev/null
++++ b/backend/app/routes/ws.py
+@@ -0,0 +1,31 @@
++from fastapi import APIRouter, WebSocket, WebSocketDisconnect
++from app.events import event_bus
++
++
++router = APIRouter(tags=["websockets"])
++connections: set[WebSocket] = set()
++
++
++async def broadcast(payload: dict) -> None:
++    disconnected = []
++    for connection in connections:
++        try:
++            await connection.send_json(payload)
++        except (RuntimeError, WebSocketDisconnect):
++            disconnected.append(connection)
++    for connection in disconnected:
++        connections.discard(connection)
++
++
++@router.websocket("/ws")
++async def websocket_endpoint(websocket: WebSocket):
++    await websocket.accept()
++    connections.add(websocket)
++    try:
++        while True:
++            await websocket.receive_text()
++    except WebSocketDisconnect:
++        connections.discard(websocket)
++
++
++event_bus.listeners.append(broadcast)
+diff --git a/backend/app/schemas.py b/backend/app/schemas.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f00cbedcf8ba0c25318bf769ffdf07eeb6e42016
+--- /dev/null
++++ b/backend/app/schemas.py
+@@ -0,0 +1,85 @@
++from datetime import datetime
++from uuid import UUID
++from pydantic import BaseModel, EmailStr, Field, field_validator
++
++
++class AuthRequest(BaseModel):
++    email: EmailStr
++    password: str = Field(min_length=8)
++
++
++class RegisterRequest(AuthRequest):
++    name: str = Field(min_length=2, max_length=120)
++
++
++class TokenResponse(BaseModel):
++    access_token: str
++    token_type: str = "bearer"
++    user_id: UUID
++    name: str
++    is_admin: bool
++
++
++class EventCreate(BaseModel):
++    title: str = Field(min_length=2, max_length=180)
++    description: str = ""
++    category: str = "course"
++    total_seats: int = Field(gt=0)
++    starts_at: datetime | None = None
++
++
++class EventOut(BaseModel):
++    id: UUID
++    title: str
++    description: str
++    category: str
++    total_seats: int
++    available_seats: int
++    starts_at: datetime | None
++
++
++class BookingRequest(BaseModel):
++    event_id: UUID
++    idempotency_key: str = Field(min_length=8, max_length=128)
++    seat_numbers: list[int] = Field(min_length=1, max_length=40)
++
++    @field_validator("seat_numbers")
++    @classmethod
++    def validate_seat_numbers(cls, seats: list[int]) -> list[int]:
++        if any(seat < 1 or seat > 1000 for seat in seats):
++            raise ValueError("Seat numbers must be between 1 and 1000")
++        if len(set(seats)) != len(seats):
++            raise ValueError("Duplicate seat numbers are not allowed")
++        return seats
++
++
++class BookingOut(BaseModel):
++    id: UUID
++    event_id: UUID
++    status: str
++    expires_at: datetime | None
++    created_at: datetime
++    seat_number: int
++    event_title: str | None = None
++
++
++class AdminPasswordRequest(BaseModel):
++    password: str = Field(min_length=8)
++
++
++class AgentRequest(BaseModel):
++    message: str = Field(min_length=1, max_length=1000)
++
++
++class AgentResponse(BaseModel):
++    reply: str
++    action: str | None = None
++    target: str | None = None
++    source: str = "local"
++
++
++class SimulatorRequest(BaseModel):
++    event_id: UUID
++    concurrency: int = Field(ge=10, le=1000)
++    mode: str = Field(pattern="^(safe|unsafe)$")
++    replay: bool = False
+diff --git a/pytest.ini b/backend/pytest.ini
+similarity index 67%
+rename from pytest.ini
+rename to backend/pytest.ini
+index 3b0d6bda267c302f1b4b0855797f7e3e98587261..2b033d95dcf5d3078820cb7145bb6af5274eceee 100644
+--- a/pytest.ini
++++ b/backend/pytest.ini
+@@ -1,6 +1,6 @@
+-[pytest]
+-asyncio_mode = auto
+-testpaths = tests
+-markers =
+-    integration: requires PostgreSQL
+-
++[pytest]
++asyncio_mode = auto
++asyncio_default_fixture_loop_scope = function
++testpaths = tests
++markers =
++    integration: requires PostgreSQL
+diff --git a/requirements.txt b/backend/requirements.txt
+similarity index 100%
+rename from requirements.txt
+rename to backend/requirements.txt
+diff --git a/backend/scripts/seed_admin.py b/backend/scripts/seed_admin.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..69fd632e138d8c3458401f26c7de9532aa7ed964
+--- /dev/null
++++ b/backend/scripts/seed_admin.py
+@@ -0,0 +1,34 @@
++import asyncio
++import sys
++from getpass import getpass
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++
++from sqlalchemy import select
++from app.auth import hash_password
++from app.config import get_settings
++from app.db import SessionLocal, engine
++from app.models import Base, User
++
++
++async def main() -> None:
++    if get_settings().database_url.startswith("sqlite"):
++        async with engine.begin() as connection:
++            await connection.run_sync(Base.metadata.create_all)
++    async with SessionLocal() as session:
++        email = "admin@lastseat.example"
++        if await session.scalar(select(User).where(User.email == email)):
++            print("The demo account already exists. No changes made.")
++            return
++        password = getpass("Choose a local demo password (12–72 bytes): ")
++        if not 12 <= len(password.encode()) <= 72:
++            raise SystemExit("Use a password between 12 and 72 bytes.")
++        session.add(User(email=email, name="LastSeat Administrator",
++                         password_hash=hash_password(password), is_admin=True))
++        await session.commit()
++        print(f"Created {email}")
++
++
++if __name__ == "__main__":
++    asyncio.run(main())
+diff --git a/backend/tests/conftest.py b/backend/tests/conftest.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b21146163d41b1fe82c75fc0a18e483a691cfa52
+--- /dev/null
++++ b/backend/tests/conftest.py
+@@ -0,0 +1,38 @@
++"""Run each integration test in an isolated schema on a dedicated database."""
++import os
++from uuid import uuid4
++
++import pytest
++from sqlalchemy import text
++from sqlalchemy.engine import make_url
++from sqlalchemy.ext.asyncio import create_async_engine
++
++from app.models import Base
++
++
++@pytest.fixture
++async def postgres_engine():
++    url = os.getenv("TEST_DATABASE_URL")
++    if not url:
++        if os.getenv("CI"):
++            pytest.fail("CI requires a PostgreSQL TEST_DATABASE_URL")
++        pytest.skip("Set TEST_DATABASE_URL to run PostgreSQL tests locally")
++    target = make_url(url)
++    if target.drivername != "postgresql+asyncpg" or not (target.database or "").endswith("_test"):
++        pytest.fail("Use a dedicated PostgreSQL database ending in _test")
++    if os.getenv("DATABASE_URL") and target.database == make_url(os.environ["DATABASE_URL"]).database:
++        pytest.fail("The integration database must be separate from the application database")
++
++    schema = f"test_{uuid4().hex}"
++    engine = create_async_engine(url, connect_args={"server_settings": {"search_path": schema}})
++    try:
++        async with engine.begin() as connection:
++            await connection.execute(text(f"CREATE SCHEMA {schema}"))
++            await connection.run_sync(Base.metadata.create_all)
++        try:
++            yield engine
++        finally:
++            async with engine.begin() as connection:
++                await connection.execute(text(f"DROP SCHEMA {schema} CASCADE"))
++    finally:
++        await engine.dispose()
+diff --git a/backend/tests/test_agent.py b/backend/tests/test_agent.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..20e0deeb66d53f015ec4b9ebf422b324c6bc95f1
+--- /dev/null
++++ b/backend/tests/test_agent.py
+@@ -0,0 +1,64 @@
++import pytest
++from httpx import ASGITransport, AsyncClient
++
++from app.main import app
++
++
++@pytest.mark.asyncio
++async def test_agent_greeting():
++    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
++        response = await client.post("/api/agent/chat", json={"message": "hello"})
++    assert response.status_code == 200
++    body = response.json()
++    assert "Hello" in body["reply"]
++    assert body["source"] == "local-rules"
++
++
++@pytest.mark.asyncio
++async def test_agent_navigation_task():
++    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
++        response = await client.post(
++            "/api/agent/chat",
++            json={"message": "open seat selection"},
++        )
++    assert response.status_code == 200
++    body = response.json()
++    assert body["action"] == "navigate"
++    assert body["target"] == "seats"
++
++
++@pytest.mark.asyncio
++async def test_agent_rejects_private_url():
++    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
++        response = await client.post(
++            "/api/agent/chat",
++            json={"message": "fetch information from http://localhost:8001/api/health"},
++        )
++    assert response.status_code == 200
++    assert "not allowed" in response.json()["reply"]
++
++
++@pytest.mark.asyncio
++async def test_agent_answers_seat_selection_doubt():
++    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
++        response = await client.post(
++            "/api/agent/chat",
++            json={"message": "why is it not selecting the seats except the first one"},
++        )
++    assert response.status_code == 200
++    body = response.json()
++    assert "seat-map issue" in body["reply"]
++    assert body["target"] == "seats"
++
++
++@pytest.mark.asyncio
++async def test_agent_answers_multiple_seat_doubt():
++    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
++        response = await client.post(
++            "/api/agent/chat",
++            json={"message": "why isn't it selecting more than one seat"},
++        )
++    assert response.status_code == 200
++    body = response.json()
++    assert "select multiple seats" in body["reply"]
++    assert "Invalid or expired token" in body["reply"]
+diff --git a/backend/tests/test_concurrency.py b/backend/tests/test_concurrency.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ce9bf4edb1db6438c509b6c1df02ba74d4404b2a
+--- /dev/null
++++ b/backend/tests/test_concurrency.py
+@@ -0,0 +1,175 @@
++import asyncio
++from uuid import uuid4
++import pytest
++from sqlalchemy import select
++from sqlalchemy.ext.asyncio import async_sessionmaker
++from app.booking import cancel_booking, safe_book, safe_book_many, unsafe_book
++from app.models import Booking, BookingStatus, Event, User, WaitingListEntry
++
++
++pytestmark = pytest.mark.integration
++
++
++async def _create_event_and_users(engine, count):
++    session_factory = async_sessionmaker(engine, expire_on_commit=False)
++    async with session_factory() as session:
++        event = Event(id=uuid4(), title="Final seat", total_seats=1, available_seats=1)
++        users = [
++            User(id=uuid4(), email=f"user-{i}-{uuid4()}@test.local", name=f"User {i}", password_hash="test")
++            for i in range(count)
++        ]
++        session.add_all([event, *users])
++        await session.commit()
++        return event.id, [user.id for user in users]
++
++
++@pytest.mark.asyncio
++async def test_safe_concurrency_allows_only_one_final_seat(postgres_engine):
++    event_id, user_ids = await _create_event_and_users(postgres_engine, 50)
++    session_factory = async_sessionmaker(postgres_engine, expire_on_commit=False)
++
++    async def attempt(user_id):
++        async with session_factory() as session:
++            try:
++                await safe_book(session, event_id, user_id, f"key-{uuid4()}")
++                return "success"
++            except LookupError as exc:
++                return str(exc)
++
++    results = await asyncio.gather(*(attempt(user_id) for user_id in user_ids))
++    assert results.count("success") == 1
++    assert results.count("WAITLISTED") == 49
++
++    async with session_factory() as session:
++        active = await session.scalars(
++            select(Booking).where(
++                Booking.event_id == event_id,
++                Booking.status.in_([BookingStatus.RESERVED, BookingStatus.CONFIRMED]),
++            )
++        )
++        assert len(active.all()) == 1
++        event = await session.get(Event, event_id)
++        assert event.available_seats == 0
++
++
++@pytest.mark.asyncio
++async def test_unsafe_concurrency_hits_database_constraint(postgres_engine, monkeypatch):
++    # Force both unsafe sessions to read the final seat before either can commit.
++    from sqlalchemy.ext.asyncio import AsyncSession
++    event_id, user_ids = await _create_event_and_users(postgres_engine, 2)
++    session_factory = async_sessionmaker(postgres_engine, expire_on_commit=False)
++    barrier = asyncio.Barrier(2)
++    original = AsyncSession.scalar
++
++    async def read_together(session, *args, **kwargs):
++        item = await original(session, *args, **kwargs)
++        if isinstance(item, Event):
++            await asyncio.wait_for(barrier.wait(), timeout=10)
++        return item
++
++    monkeypatch.setattr(AsyncSession, "scalar", read_together)
++
++    async def attempt(user_id):
++        async with session_factory() as session:
++            try:
++                await unsafe_book(session, event_id, user_id, f"key-{uuid4()}")
++                return "success"
++            except LookupError as exc:
++                return str(exc)
++
++    results = await asyncio.gather(*(attempt(user_id) for user_id in user_ids))
++    assert sorted(results) == ["CONFLICT", "success"]
++    async with session_factory() as session:
++        bookings = (await session.scalars(select(Booking).where(Booking.event_id == event_id))).all()
++        event = await session.get(Event, event_id)
++        assert len(bookings) == 1
++        assert event.available_seats == 0
++
++
++@pytest.mark.asyncio
++async def test_idempotency_key_returns_same_booking(postgres_engine):
++    event_id, user_ids = await _create_event_and_users(postgres_engine, 1)
++    session_factory = async_sessionmaker(postgres_engine, expire_on_commit=False)
++    key = "repeat-request-123"
++    async with session_factory() as first:
++        first_booking = await safe_book(first, event_id, user_ids[0], key)
++    async with session_factory() as second:
++        second_booking = await safe_book(second, event_id, user_ids[0], key)
++    assert first_booking.id == second_booking.id
++
++
++@pytest.mark.asyncio
++async def test_multiple_seats_are_reserved_together(postgres_engine):
++    event_id, user_ids = await _create_event_and_users(postgres_engine, 1)
++    session_factory = async_sessionmaker(postgres_engine, expire_on_commit=False)
++    async with session_factory() as session:
++        event = await session.get(Event, event_id)
++        event.total_seats = 10
++        event.available_seats = 10
++        await session.commit()
++    async with session_factory() as session:
++        bookings = await safe_book_many(
++            session,
++            event_id,
++            user_ids[0],
++            "multiple-seats",
++            [4, 7],
++        )
++    assert sorted(booking.seat_number for booking in bookings) == [4, 7]
++
++
++@pytest.mark.asyncio
++async def test_waiting_list_promotes_after_cancellation(postgres_engine):
++    event_id, user_ids = await _create_event_and_users(postgres_engine, 2)
++    session_factory = async_sessionmaker(postgres_engine, expire_on_commit=False)
++    async with session_factory() as first:
++        first_booking = await safe_book(first, event_id, user_ids[0], "first-seat")
++    async with session_factory() as second:
++        with pytest.raises(LookupError, match="WAITLISTED"):
++            await safe_book(second, event_id, user_ids[1], "waitlisted")
++    async with session_factory() as cancel:
++        await cancel_booking(cancel, first_booking.id, user_ids[0])
++
++    async with session_factory() as session:
++        promoted = await session.scalar(
++            select(Booking).where(
++                Booking.event_id == event_id,
++                Booking.user_id == user_ids[1],
++                Booking.status == BookingStatus.CONFIRMED,
++            )
++        )
++        assert promoted is not None
++        assert await session.scalar(select(WaitingListEntry).where(WaitingListEntry.user_id == user_ids[1])) is None
++
++@pytest.mark.asyncio
++async def test_simultaneous_retries_return_same_booking(postgres_engine):
++    event_id, users = await _create_event_and_users(postgres_engine, 1)
++    factory = async_sessionmaker(postgres_engine, expire_on_commit=False)
++
++    async def retry():
++        async with factory() as session:
++            return (await safe_book(session, event_id, users[0], "same-attempt")).id
++
++    ids = await asyncio.gather(*(retry() for _ in range(8)))
++    assert len(set(ids)) == 1
++
++
++@pytest.mark.asyncio
++async def test_promote_to_seat_that_was_released(postgres_engine):
++    event_id, users = await _create_event_and_users(postgres_engine, 3)
++    factory = async_sessionmaker(postgres_engine, expire_on_commit=False)
++    async with factory() as session:
++        event = await session.get(Event, event_id)
++        event.total_seats = event.available_seats = 2
++        await session.commit()
++        await safe_book(session, event_id, users[0], "first-key", 1)
++        with pytest.raises(LookupError, match="SEAT_TAKEN"):
++            await safe_book(session, event_id, users[1], "taken-key", 1)
++        await session.rollback()
++        second = await safe_book(session, event_id, users[1], "second-key", 2)
++        with pytest.raises(LookupError, match="WAITLISTED"):
++            await safe_book(session, event_id, users[2], "wait-key", 2)
++        await cancel_booking(session, second.id, users[1])
++        promoted = await session.scalar(select(Booking).where(Booking.user_id == users[2]))
++        assert promoted.status == BookingStatus.CONFIRMED
++        assert promoted.seat_number == 2
+diff --git a/backend/tests/test_ml.py b/backend/tests/test_ml.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..fdf4e71f0a8b6a35d2692ebfaf34191786026246
+--- /dev/null
++++ b/backend/tests/test_ml.py
+@@ -0,0 +1,15 @@
++import pytest
++from httpx import ASGITransport, AsyncClient
++from app.main import app
++
++
++@pytest.mark.asyncio
++async def test_ml_response_is_labelled_synthetic():
++    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
++        response = await client.get("/api/ml/demand")
++    assert response.status_code == 200
++    body = response.json()
++    assert body["synthetic"] is True
++    assert body["data_source"] == "synthetic"
++    assert "model_mae" in body["metrics"]
++    assert "baseline_mae" in body["metrics"]
+diff --git a/index.html b/frontend/index.html
+similarity index 100%
+rename from index.html
+rename to frontend/index.html
+diff --git a/package-lock.json b/frontend/package-lock.json
+similarity index 100%
+rename from package-lock.json
+rename to frontend/package-lock.json
+diff --git a/package.json b/frontend/package.json
+similarity index 100%
+rename from package.json
+rename to frontend/package.json
+diff --git a/App.tsx b/frontend/src/App.tsx
+similarity index 96%
+rename from App.tsx
+rename to frontend/src/App.tsx
+index b3ba7e4869033e540a84a1f306965a7ae79986a7..0a313a8839f289eb94c94f662ac3ccb68ca03621 100644
+--- a/App.tsx
++++ b/frontend/src/App.tsx
+@@ -97,7 +97,8 @@ function App() {
+   }, [auth]);
+ 
+   useEffect(() => {
+-    const socket = new WebSocket("ws://127.0.0.1:8001/ws");
++    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
++    const socket = new WebSocket(`${protocol}//${location.host}/ws`);
+     socket.onmessage = (event) => {
+       const payload = JSON.parse(event.data);
+       setActivity((items) => [payload.type === "booking" ? "Live booking received" : "Seat released", ...items].slice(0, 8));
+@@ -663,7 +664,7 @@ function Simulator({ events }: { events: EventItem[] }) {
+ 
+ function Forecast() {
+   const [data, setData] = useState<any>(null);
+-  useEffect(() => { fetch("http://127.0.0.1:8001/api/ml/demand").then((r) => r.json()).then(setData); }, []);
++  useEffect(() => { fetch("/api/ml/demand").then((r) => r.json()).then(setData); }, []);
+   if (!data) return <div className="empty">Training synthetic model…</div>;
+   return (
+     <div className="page">
+diff --git a/api.ts b/frontend/src/api.ts
+similarity index 94%
+rename from api.ts
+rename to frontend/src/api.ts
+index 15591e87a12571a8f829d0c17880ad925fa24aa6..3ea4f12b831c113ff0b952e05ccafd070388c53c 100644
+--- a/api.ts
++++ b/frontend/src/api.ts
+@@ -1,5 +1,3 @@
+-const API = "http://127.0.0.1:8001";
+-
+ export type EventItem = {
+   id: string;
+   title: string;
+@@ -32,7 +30,7 @@ export async function api<T>(
+   options: RequestInit = {},
+   token?: string,
+ ): Promise<T> {
+-  const response = await fetch(`${API}${path}`, {
++  const response = await fetch(path, {
+     ...options,
+     cache: "no-store",
+     headers: {
+diff --git a/main.tsx b/frontend/src/main.tsx
+similarity index 100%
+rename from main.tsx
+rename to frontend/src/main.tsx
+diff --git a/styles.css b/frontend/src/styles.css
+similarity index 100%
+rename from styles.css
+rename to frontend/src/styles.css
+diff --git a/tsconfig.json b/frontend/tsconfig.json
+similarity index 100%
+rename from tsconfig.json
+rename to frontend/tsconfig.json
+diff --git a/frontend/vite.config.ts b/frontend/vite.config.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..60417d4fd9de2af9dc6904cd0a1cd016c290355d
+--- /dev/null
++++ b/frontend/vite.config.ts
+@@ -0,0 +1,13 @@
++import { defineConfig } from "vite";
++import react from "@vitejs/plugin-react";
++
++export default defineConfig({
++  plugins: [react()],
++  server: {
++    port: 5173,
++    proxy: {
++      "/api": "http://127.0.0.1:8001",
++      "/ws": { target: "ws://127.0.0.1:8001", ws: true },
++    },
++  },
++});
+diff --git a/vite.config.ts b/vite.config.ts
+deleted file mode 100644
+index f224dd7a35b45fc936efbf5cf9db2ec31ecad1da..0000000000000000000000000000000000000000
+--- a/vite.config.ts
++++ /dev/null
+@@ -1,8 +0,0 @@
+-import { defineConfig } from "vite";
+-import react from "@vitejs/plugin-react";
+-
+-export default defineConfig({
+-  plugins: [react()],
+-  server: { port: 5173 },
+-});
+-

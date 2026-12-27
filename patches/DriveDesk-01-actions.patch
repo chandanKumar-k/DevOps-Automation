@@ -1,0 +1,391 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..89bbc5265c3430e94081924f7a2bdeb67c4597e1
+--- /dev/null
++++ b/.github/workflows/ci.yml
+@@ -0,0 +1,160 @@
++name: CI and staging
++
++'on':
++  push:
++    branches: [main, 'ci/**']
++  pull_request:
++    branches: [main]
++  workflow_dispatch:
++    inputs:
++      deploy:
++        description: Deploy the tested build to private staging
++        type: boolean
++        default: false
++
++permissions:
++  contents: read
++
++concurrency:
++  group: checks-${{ github.workflow }}-${{ github.ref }}
++  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
++
++jobs:
++  verify:
++    name: Test, build and verify DriveDesk
++    runs-on: ubuntu-24.04
++    timeout-minutes: 25
++    services:
++      postgres:
++        image: postgres:16
++        env:
++          POSTGRES_USER: runner
++          POSTGRES_PASSWORD: isolated_ci_only
++          POSTGRES_DB: campus_test
++        ports:
++          - 5432/tcp
++        options: >-
++          --health-cmd "pg_isready -U runner -d campus_test"
++          --health-interval 5s --health-timeout 5s --health-retries 12
++
++    steps:
++      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
++        with:
++          persist-credentials: false
++
++      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
++        with:
++          python-version: '3.12'
++          cache: pip
++          cache-dependency-path: backend/requirements.txt
++
++      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
++        with:
++          node-version: '24'
++          cache: npm
++          cache-dependency-path: frontend/package-lock.json
++
++      - name: Configure disposable databases and signing key
++        env:
++          PG_PORT: ${{ job.services.postgres.ports['5432'] }}
++        run: |
++          base="postgresql+psycopg://runner:isolated_ci_only@127.0.0.1:$PG_PORT"
++          {
++            echo "DATABASE_URL=$base/postgres"
++            echo "TEST_DATABASE_URL=$base/campus_test"
++            python -c 'import secrets; print("JWT_SECRET=" + secrets.token_urlsafe(48))'
++          } >> "$GITHUB_ENV"
++
++      - name: Install Python packages
++        run: |
++          python -m pip install -r backend/requirements.txt
++          python -m pip check
++
++      - name: Check migrations and run backend tests
++        working-directory: backend
++        run: |
++          python -m alembic upgrade head
++          python -m alembic check
++          python -m pytest -q -rs
++
++      - name: Install locked web dependencies
++        working-directory: frontend
++        run: npm ci
++
++      - name: Lint React
++        working-directory: frontend
++        run: npm run lint
++
++      - name: Type-check and build the web app
++        working-directory: frontend
++        run: npm run build
++
++      - name: Run student and officer browser tests
++        working-directory: frontend
++        run: |
++          ./node_modules/.bin/playwright install --with-deps chromium
++          npm run test:e2e
++
++      - name: Test a clean copy of the release on localhost
++        run: bash ci/package.sh
++
++      - name: Store the tested release for seven days
++        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
++        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
++        with:
++          name: drivedesk-release
++          path: release.tar.gz
++          if-no-files-found: error
++          retention-days: 7
++          compression-level: 0
++
++  deploy:
++    name: Deploy to private staging
++    needs: verify
++    if: >-
++      github.repository == 'chandanKumar-k/DriveDesk' &&
++      github.ref == 'refs/heads/main' &&
++      ((github.event_name == 'workflow_dispatch' && inputs.deploy) ||
++       (github.event_name == 'push' && vars.AUTO_DEPLOY_STAGING == 'true'))
++    runs-on: ubuntu-24.04
++    timeout-minutes: 15
++    environment: staging
++    permissions:
++      contents: read
++    steps:
++      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
++        with:
++          name: drivedesk-release
++          digest-mismatch: error
++
++      - name: Check the main revision and send the verified archive
++        env:
++          GH_TOKEN: ${{ github.token }}
++          HOST: ${{ secrets.STAGING_HOST }}
++          REMOTE_USER: ${{ secrets.STAGING_USER }}
++          HOST_KEY: ${{ secrets.STAGING_KNOWN_HOSTS }}
++          DEPLOY_KEY: ${{ secrets.STAGING_SSH_KEY }}
++        shell: bash
++        run: |
++          set -euo pipefail
++          latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
++          [[ "$latest" == "$GITHUB_SHA" ]] || { echo "Run staging again on current main."; exit 1; }
++          [[ "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && "$REMOTE_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
++          [[ -n "$HOST_KEY" && -n "$DEPLOY_KEY" ]]
++          umask 077
++          keys=$(mktemp -d)
++          trap 'rm -rf "$keys"' EXIT
++          printf '%s\n' "$DEPLOY_KEY" > "$keys/id"
++          printf '%s\n' "$HOST_KEY" > "$keys/known_hosts"
++          unset DEPLOY_KEY GH_TOKEN
++          ssh -i "$keys/id" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
++            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$keys/known_hosts" \
++            "$REMOTE_USER@$HOST" 'set -eu
++              umask 077
++              cd "$HOME/apps/drivedesk"
++              test -s staging.env
++              mkdir -p releases
++              release=$(mktemp -d "$PWD/releases/build.XXXXXXXX")
++              tar -xzf - -C "$release"
++              cd "$release"
++              bash deploy/activate.sh' < release.tar.gz
+diff --git a/README.md b/README.md
+index 7321fc6e8bc42b6b0c63a0ffda2aa242716c127e..9698e46861c4a46853fb5ad52626571b55eef0f4 100644
+--- a/README.md
++++ b/README.md
+@@ -1,5 +1,7 @@
+ # DriveDesk
+ 
++[![CI and staging](https://github.com/chandanKumar-k/DriveDesk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/chandanKumar-k/DriveDesk/actions/workflows/ci.yml) · [How the pipeline works](docs/CI-CD.md)
++
+ A single-campus placement platform for students and placement officers. Students can see exactly why a drive is open to them, apply once and track every round. Officers can verify academic records, manage openings, schedule interviews and release decisions.
+ 
+ **React · TypeScript · FastAPI · PostgreSQL · SQLAlchemy · Alembic · Playwright**
+@@ -10,7 +12,7 @@ A single-campus placement platform for students and placement officers. Students
+ 
+ ## Run on Windows 11
+ 
+-Everything runs locally. The first installation downloads open-source packages. No cloud account or API key is needed.
++For local development, the first installation downloads open-source packages. No cloud account or API key is needed.
+ 
+ 1. Install [Python 3.12](https://www.python.org/downloads/windows/) with the Python launcher, [Node.js 24](https://nodejs.org/) with npm, and [PostgreSQL 16](https://www.postgresql.org/download/windows/) with the server. Remember your PostgreSQL administrator password and port. The usual administrator is `postgres` and the usual port is `5432`. Stack Builder is optional.
+ 2. Extract the ZIP. Open the **DriveDesk** folder that contains `start.py`. Click the Explorer address bar, type `powershell` and press Enter.
+diff --git a/ci/health.py b/ci/health.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..01d2f18e201bfa0cbd013a9f0a706a3a9dae32c1
+--- /dev/null
++++ b/ci/health.py
+@@ -0,0 +1,32 @@
++"""Verify the API, the built page and the actual entry bundle served on localhost."""
++import json
++import re
++import sys
++import time
++from pathlib import Path
++from urllib.request import urlopen
++
++
++def read(path):
++    with urlopen(f"http://127.0.0.1:{int(sys.argv[1])}{path}", timeout=3) as response:
++        return response.read()
++
++
++root = Path(__file__).resolve().parents[1]
++dist = root / "frontend/dist"
++for attempt in range(30):
++    try:
++        if json.loads(read("/api/health")).get("status") != "ok":
++            raise ValueError("Unexpected API status")
++        html = read("/")
++        if html != (dist / "index.html").read_bytes():
++            raise ValueError("Server returned a different build")
++        entry = re.search(r'src="(/assets/[A-Za-z0-9_.-]+[.]js)"', html.decode())
++        if not entry or read(entry[1]) != (dist / entry[1][1:]).read_bytes():
++            raise ValueError("Entry bundle missing or stale")
++        print("Healthy DriveDesk release", (root / "REVISION").read_text().strip())
++        break
++    except (OSError, ValueError):
++        if attempt == 29:
++            raise
++        time.sleep(1)
+diff --git a/ci/package.sh b/ci/package.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..d2f30354e7590b86e1d0dc0a25b5563c44fd5f17
+--- /dev/null
++++ b/ci/package.sh
+@@ -0,0 +1,29 @@
++#!/usr/bin/env bash
++# Run after building the UI and migrating the disposable verification database.
++set -euo pipefail
++: "${DATABASE_URL:?}" "${JWT_SECRET:?}" "${GITHUB_SHA:?}"
++test -s frontend/dist/index.html
++printf '%s\n' "$GITHUB_SHA" > REVISION
++tar --exclude='__pycache__' --exclude='*.py[co]' --exclude='.env*' \
++    --exclude='*.db*' --exclude='*.sqlite*' --exclude='*.log' \
++    -czf release.tar.gz REVISION backend/app backend/migrations \
++    backend/alembic.ini backend/requirements.txt frontend/dist ci/health.py deploy/activate.sh
++rm REVISION
++temp=$(mktemp -d)
++cleanup() {
++  if [[ -n "${pid:-}" ]]; then
++    kill "$pid" 2>/dev/null || true
++    wait "$pid" || true
++  fi
++  rm -rf "$temp"
++}
++trap cleanup EXIT
++tar -xzf release.tar.gz -C "$temp"
++cd "$temp/backend"
++python -m uvicorn app.main:app --host 127.0.0.1 --port 8122 > "$temp/server.log" 2>&1 &
++pid=$!
++if ! python ../ci/health.py 8122; then
++  cat "$temp/server.log"
++  exit 1
++fi
++kill -0 "$pid"
+diff --git a/deploy/activate.sh b/deploy/activate.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..f0554fd4e24a3017488eb05882adfff7796e8b73
+--- /dev/null
++++ b/deploy/activate.sh
+@@ -0,0 +1,47 @@
++#!/usr/bin/env bash
++# Run inside the new release, under a dedicated Linux user.
++set -euo pipefail
++umask 077
++base="$HOME/apps/drivedesk"
++release="$PWD"
++[[ "$release" == "$base"/releases/build.* ]]
++test -s "$base/staging.env"
++test -s REVISION
++python3.12 -m venv .venv
++py="$release/.venv/bin/python"
++"$py" -m pip install --quiet -r backend/requirements.txt
++"$py" -m pip check
++ln -s "$base/staging.env" backend/.env
++(
++  cd backend
++  "$py" - <<'PY'
++from dotenv import dotenv_values
++from sqlalchemy.engine import make_url
++
++config = dotenv_values(".env")
++url = make_url(config.get("DATABASE_URL") or "")
++if url.drivername != "postgresql+psycopg" or not (url.database or "").endswith("_staging"):
++    raise SystemExit("Use a separate psycopg database ending in _staging.")
++if len((config.get("JWT_SECRET") or "").strip()) < 32:
++    raise SystemExit("Set a dedicated staging signing key.")
++PY
++  "$py" -m alembic upgrade head
++)
++previous=$(readlink "$base/current" || true)
++switch_to() {
++  ln -s "$1" "$base/next-$$"
++  mv -Tf "$base/next-$$" "$base/current"
++}
++switch_to "$release"
++if systemctl --user restart drivedesk.service && "$py" ci/health.py 8122; then
++  exit 0
++fi
++echo 'Staging health check failed. Restoring the earlier app if available.' >&2
++if [[ -n "$previous" ]]; then
++  switch_to "$previous"
++  systemctl --user restart drivedesk.service
++else
++  systemctl --user stop drivedesk.service || true
++  rm -f "$base/current"
++fi
++exit 1
+diff --git a/deploy/drivedesk.service b/deploy/drivedesk.service
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f91601f4a0cb567f5a4b2aa810b946a6ffe4c01
+--- /dev/null
++++ b/deploy/drivedesk.service
+@@ -0,0 +1,14 @@
++[Unit]
++Description=DriveDesk private staging service
++After=network.target
++
++[Service]
++WorkingDirectory=%h/apps/drivedesk/current/backend
++ExecStart=%h/apps/drivedesk/current/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8122
++Restart=on-failure
++RestartSec=4
++UMask=0077
++NoNewPrivileges=true
++
++[Install]
++WantedBy=default.target
+diff --git a/docs/CI-CD.md b/docs/CI-CD.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b6bf5d0da143326e181c99443ef9e97212d3ede2
+--- /dev/null
++++ b/docs/CI-CD.md
+@@ -0,0 +1,52 @@
++# DriveDesk checks and staging
++
++[Workflow](../.github/workflows/ci.yml) · [Runs](https://github.com/chandanKumar-k/DriveDesk/actions/workflows/ci.yml)
++
++## Where the checks run
++
++| Event | Checks | Stored release | Remote staging |
++| --- | --- | --- | --- |
++| Push to a branch starting with `ci/` | Yes | No | Never |
++| Pull request targeting `main` | Yes | No | Never |
++| Push to `main` | Yes | Seven days | Only when explicitly enabled |
++| Manual run on `main` | Yes | Seven days | Only with the deploy box checked |
++| Manual run on another branch | Yes | No | Never |
++
++The README badge follows the entire workflow on `main`. A green check with a skipped deployment means the checks passed. Open **Actions → CI and staging** to see which jobs ran.
++
++## What the runner does
++
++1. Check out the source, then set up Python 3.12, Node.js 24 and a temporary PostgreSQL 16 service.
++2. Generate a fresh test signing key. Use the disposable service's `postgres` database for migration checks and `campus_test` for tests. The login shown in the workflow only belongs to this temporary container.
++3. Install the backend requirements, check package compatibility, run Alembic migrations, compare the resulting schema with the ORM and run pytest.
++4. Run `npm ci` to install the lockfile versions. Run `npm run build` for TypeScript and Vite.
++5. [Package the app](../ci/package.sh) and start a clean copy on loopback. [Check](../ci/health.py) the API, HTML and JavaScript bundle against the release. The temporary server stops after the check.
++6. On main, save `release.tar.gz` for seven days. The deploy job uses this archive from the same run and checks that the revision is still the tip of main.
++
++ESLint checks React code. Playwright opens the built application in Chromium against a separately seeded schema. It exercises student and officer journeys, including academic verification, interview scheduling, results and Pia confirmations. The browser tests use their own disposable records. The staging service never runs the demo seed automatically.
++
++Keep `DEMO_MODE=false` in staging. Use a new database and configure `COOKIE_SECURE=true` when serving the app over HTTPS. Use a local SSH tunnel for the loopback-only service described below.
++
++## Private staging
++
++CI runs without a server or deployment secrets. Leave automatic deployment disabled until the target is ready. This setup assumes an independently provisioned Linux host with Python 3.12, venv, pip, GNU tar, Bash, SSH, a user systemd manager and access to a separate PostgreSQL database. Use a dedicated unprivileged account and a dedicated database for this project. The server listens only on `127.0.0.1:8122`.
++
++1. On the host, create `~/apps/drivedesk/` and `~/.config/systemd/user/`. Copy [the unit file](../deploy/drivedesk.service) to `~/.config/systemd/user/drivedesk.service` and run `systemctl --user daemon-reload`. Arrange for the user manager to stay active after logout.
++2. Create `~/apps/drivedesk/staging.env` on the host with mode `600`. Set `DATABASE_URL` to a `postgresql+psycopg` connection URL using a dedicated database ending in `_staging`. Set `JWT_SECRET` to a fresh random key of at least 32 characters. Keep these values off GitHub. The account needs permission to migrate that one database. Keep the host's service environment free of conflicting database or JWT settings.
++3. On GitHub create a **staging** environment. Restrict deployments to `main`. Configure a required reviewer where available. Add the following environment secrets.
++
++| Secret | Value to supply |
++| --- | --- |
++| `STAGING_HOST` | SSH hostname or IPv4 address, port 22 |
++| `STAGING_USER` | Dedicated Linux account |
++| `STAGING_KNOWN_HOSTS` | Complete known-hosts entry verified independently with the host administrator |
++| `STAGING_SSH_KEY` | Dedicated private deployment key for this account. Install the corresponding public key on the host. |
++
++4. Run **Actions → CI and staging → Run workflow** on `main` with **Deploy the tested build to private staging** selected. Review the run before enabling automatic pushes. You can inspect the private site through an SSH tunnel with `ssh -N -L 8122:127.0.0.1:8122 user@host`, replacing the example user and host. Open `http://127.0.0.1:8122` locally.
++5. For automatic staging after successful pushes to `main`, set the **repository variable** `AUTO_DEPLOY_STAGING` to `true`. Remove it to disable automatic staging. Leave the manual deployment box clear for a checks-only run.
++
++## Recovery
++
++[Activation](../deploy/activate.sh) creates a separate release directory and Python environment, applies migrations and switches the `current` symlink. If startup or the health check fails, it restores the previous application when available. The job stays red. On a first deployment without a known-good version, it stops the failed service. Database migrations are never automatically reversed. Plan backups and backwards-compatible schema changes before deployment.
++
++For a failure, open the first red step in Actions. On the host check `journalctl --user -u drivedesk.service`. Retain the working and previous releases when clearing old build directories. Keep staging private until you review access controls, data handling and hosting security.
